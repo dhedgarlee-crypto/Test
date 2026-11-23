@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>라이브 배경화면 만들기</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --panel: #fff; --text: #1f2933; --muted: #66727f;
+    --line: #dde3ea; --accent: #2f7d4f; --accent-ink: #fff; --drop: #eef6f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15191d; --panel: #1e2328; --text: #e6eaee; --muted: #9aa5b1;
+            --line: #313840; --accent: #5cbf83; --accent-ink: #0d1a12; --drop: #1d2a22; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 "Segoe UI", "Malgun Gothic", system-ui, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
+  .panel + .panel { margin-top: 12px; }
+  .drop { display: block; border: 1.5px dashed var(--line); border-radius: 10px; padding: 12px;
+          background: var(--drop); cursor: pointer; margin-bottom: 10px; }
+  .drop.ok { border-style: solid; border-color: var(--accent); }
+  .drop b { display: block; font-size: 14px; }
+  .drop span { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .drop input { display: none; }
+  label.row { display: block; margin: 10px 0 2px; font-size: 13px; }
+  label.row output { float: right; color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .radio { display: flex; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+  .check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 14px; }
+  button { width: 100%; margin-top: 14px; padding: 11px; border: 0; border-radius: 10px;
+           background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  #stageWrap { position: relative; background: #000; border-radius: 12px; overflow: hidden;
+               aspect-ratio: 16 / 9; touch-action: none; }
+  #stage { width: 100%; height: 100%; display: block; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #hint { position: absolute; inset: 0; display: grid; place-items: center; color: #c9d1d9;
+          text-align: center; padding: 20px; pointer-events: none; }
+  .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  #status { min-height: 1.5em; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  #status.err { color: #d64545; }
+  ol { padding-left: 20px; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>라이브 배경화면 만들기</h1>
+  <p class="sub">배경 사진 위에 움직이는 GIF 캐릭터를 올려서, Lively Wallpaper용 배경화면 파일을 만들어요. 모든 처리는 이 PC 안에서만 돼요.</p>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>1. 파일 고르기</h2>
+        <label class="drop" id="bgDrop"><b>배경 사진</b><span>클릭하거나 끌어다 놓기 (JPG/PNG)</span>
+          <input type="file" id="bgFile" accept="image/*"></label>
+        <label class="drop" id="gifDrop"><b>움직이는 GIF</b><span>클릭하거나 끌어다 놓기</span>
+          <input type="file" id="gifFile" accept="image/gif"></label>
+      </div>
+
+      <div class="panel">
+        <h2>2. 캐릭터 다듬기</h2>
+        <div class="radio">
+          <label><input type="radio" name="mode" value="cutout" checked> 캐릭터만 오려내기</label>
+          <label><input type="radio" name="mode" value="feather"> 테두리만 흐리게</label>
+        </div>
+        <div id="cutoutOpts">
+          <label class="row">흰색 기준 <output id="thrOut"></output></label>
+          <input type="range" id="thr" min="210" max="252" value="236">
+          <label class="row">외곽 여유 <output id="padOut"></output></label>
+          <input type="range" id="pad" min="1" max="10" value="3">
+          <label class="row">손·주변 조각 포함 범위 <output id="nearOut"></output></label>
+          <input type="range" id="near" min="0" max="30" value="10">
+        </div>
+        <div id="featherOpts" hidden>
+          <label class="row">흐림 정도 <output id="featherOut"></output></label>
+          <input type="range" id="feather" min="5" max="60" value="30">
+        </div>
+        <p class="note" id="modeNote">밝은(흰) 캐릭터를 자동으로 찾아서 배경을 지워요. 잘 안 잘리면 '흰색 기준'을 조절하거나 '테두리만 흐리게'를 써 보세요.</p>
+      </div>
+
+      <div class="panel">
+        <h2>3. 위치와 크기</h2>
+        <label class="row">크기 <output id="sizeOut"></output></label>
+        <input type="range" id="size" min="3" max="60" value="14">
+        <label class="check"><input type="checkbox" id="shadow" checked> 발밑 그림자</label>
+        <label class="check"><input type="checkbox" id="flip"> 좌우 뒤집기</label>
+        <label class="row">속도 <output id="speedOut"></output></label>
+        <input type="range" id="speed" min="25" max="200" value="100">
+        <p class="note">오른쪽 미리보기에서 캐릭터를 끌어서 언덕 위 원하는 곳에 놓으세요.</p>
+        <button id="save" disabled>배경화면 파일 저장 (wallpaper.html)</button>
+        <div id="status"></div>
+      </div>
+    </div>
+
+    <div>
+      <div id="stageWrap">
+        <canvas id="stage"></canvas>
+        <div id="hint">왼쪽에서 배경 사진과 GIF를 넣으면<br>여기에 미리보기가 나와요.</div>
+      </div>
+      <div class="panel" style="margin-top:12px">
+        <h2>Lively에 적용하기</h2>
+        <ol>
+          <li>Microsoft Store에서 <b>Lively Wallpaper</b>(무료)를 설치해요.</li>
+          <li>Lively 왼쪽 위 <b>+</b> (배경화면 추가) → 저장한 <b>wallpaper.html</b>을 골라요.</li>
+          <li>목록에 생긴 배경화면을 클릭하면 바로 적용돼요.</li>
+        </ol>
+        <p class="note">미리보기 화면은 16:9 모니터 기준이에요. 모니터 비율이 다르면 사진 가장자리가 조금 잘릴 수 있지만, 캐릭터는 사진 속 같은 자리에 있어요.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = {
+  bgURL: null, bgImg: null,
+  gifBuf: null, raw: null,          // raw: {w,h,frames:[ImageData], durs:[ms]}
+  sprite: null,                     // {fw,fh,n,cols,canvas,frames:[canvas],durs}
+  x: 0.30, y: 0.68,                 // 발 위치(배경 사진 기준 비율)
+  frame: 0, timer: 0,
+};
+
+// ───────── 파일 입력 ─────────
+function setupDrop(dropId, inputId, onFile) {
+  const drop = $(dropId), input = $(inputId);
+  input.addEventListener("change", () => input.files[0] && onFile(input.files[0], drop));
+  ["dragover", "dragenter"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); }));
+  drop.addEventListener("drop", ev => {
+    ev.preventDefault();
+    const f = ev.dataTransfer.files[0];
+    if (f) onFile(f, drop);
+  });
+}
+function markDrop(drop, name) {
+  drop.classList.add("ok");
+  drop.querySelector("span").textContent = name;
+}
+function readAsDataURL(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+function loadImage(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+
+setupDrop("bgDrop", "bgFile", async (file, drop) => {
+  try {
+    state.bgURL = await readAsDataURL(file);
+    state.bgImg = await loadImage(state.bgURL);
+    markDrop(drop, file.name);
+    refresh();
+  } catch (e) { status("배경 사진을 읽지 못했어요.", true); }
+});
+
+setupDrop("gifDrop", "gifFile", async (file, drop) => {
+  if (!("ImageDecoder" in window)) {
+    status("이 브라우저는 GIF 프레임을 읽을 수 없어요. Microsoft Edge나 Chrome으로 열어 주세요.", true);
+    return;
+  }
+  try {
+    status("GIF 읽는 중…");
+    state.raw = await decodeGif(await file.arrayBuffer());
+    markDrop(drop, `${file.name} · ${state.raw.frames.length}프레임 · ${state.raw.w}×${state.raw.h}`);
+    rebuildSprite();
+  } catch (e) { console.error(e); status("GIF를 읽지 못했어요: " + e.message, true); }
+});
+
+async function decodeGif(buf) {
+  const dec = new ImageDecoder({ data: buf, type: "image/gif" });
+  await dec.tracks.ready;
+  const n = dec.tracks.selectedTrack.frameCount;
+  const frames = [], durs = [];
+  let w = 0, h = 0;
+  const cv = document.createElement("canvas");
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  for (let i = 0; i < n; i++) {
+    const { image } = await dec.decode({ frameIndex: i });
+    w = image.displayWidth; h = image.displayHeight;
+    cv.width = w; cv.height = h;
+    cx.clearRect(0, 0, w, h);
+    cx.drawImage(image, 0, 0);
+    frames.push(cx.getImageData(0, 0, w, h));
+    durs.push(Math.max(20, (image.duration || 100000) / 1000));
+    image.close();
+  }
+  dec.close();
+  return { w, h, frames, durs };
+}
+
+// ───────── 마스크 연산 ─────────
+function dilate(m, w, h, r) {
+  if (r <= 0) return m;
+  const t = new Uint8Array(w * h), o = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {            // 가로
+    let cnt = 0; const row = y * w;
+    for (let x = 0; x < Math.min(r, w); x++) cnt += m[row + x];
+    for (let x = 0; x < w; x++) {
+      if (x + r < w) cnt += m[row + x + r];
+      if (x - r - 1 >= 0) cnt -= m[row + x - r - 1];
+      t[row + x] = cnt > 0 ? 1 : 0;
+    }
+  }
+  for (let x = 0; x < w; x++) {            // 세로
+    let cnt = 0;
+    for (let y = 0; y < Math.min(r, h); y++) cnt += t[y * w + x];
+    for (let y = 0; y < h; y++) {
+      if (y + r < h) cnt += t[(y + r) * w + x];
+      if (y - r - 1 >= 0) cnt -= t[(y - r - 1) * w + x];
+      o[y * w + x] = cnt > 0 ? 1 : 0;
+    }
+  }
+  return o;
+}
+function invert(m) { const o = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - m[i]; return o; }
+function erode(m, w, h, r) { return invert(dilate(invert(m), w, h, r)); }
+function fillHoles(m, w, h) {
+  const out = new Uint8Array(w * h).fill(1), stack = [];
+  const push = (i) => { if (!m[i] && out[i]) { out[i] = 0; stack.push(i); } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop(), x = i % w, y = (i / w) | 0;
+    if (x > 0) push(i - 1); if (x < w - 1) push(i + 1);
+    if (y > 0) push(i - w); if (y < h - 1) push(i + w);
+  }
+  return out;
+}
+function label(m, w, h) {
+  const lab = new Int32Array(w * h), sizes = [0], stack = [];
+  let n = 0;
+  for (let s = 0; s < m.length; s++) {
+    if (!m[s] || lab[s]) continue;
+    n++; let size = 0; lab[s] = n; stack.push(s);
+    while (stack.length) {
+      const i = stack.pop(); size++;
+      const x = i % w, y = (i / w) | 0;
+      const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
+      for (const j of nb) if (j >= 0 && m[j] && !lab[j]) { lab[j] = n; stack.push(j); }
+    }
+    sizes.push(size);
+  }
+  return { lab, sizes, n };
+}
+
+function cutoutMask(img, opt) {
+  const { width: w, height: h, data } = img;
+  const white = new Uint8Array(w * h);
+  const T = opt.thr, tol = 12;
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+    const r = data[p], g = data[p + 1], b = data[p + 2];
+    white[i] = (b >= T && r - b < tol && g - b < tol && r >= T - 4 && g >= T - 4) ? 1 : 0;
+  }
+  const { lab, sizes, n } = label(white, w, h);
+  if (!n) return new Uint8Array(w * h);
+  let best = 1;
+  for (let k = 2; k <= n; k++) if (sizes[k] > sizes[best]) best = k;
+  let body = new Uint8Array(w * h);
+  for (let i = 0; i < body.length; i++) body[i] = lab[i] === best ? 1 : 0;
+  if (opt.near > 0) {               // 몸 가까이 있는 흰 조각(손 등) 포함
+    const near = dilate(body, w, h, opt.near), keep = new Uint8Array(n + 1);
+    for (let i = 0; i < lab.length; i++) if (lab[i] && near[i] && sizes[lab[i]] > 12) keep[lab[i]] = 1;
+    for (let i = 0; i < lab.length; i++) if (keep[lab[i]]) body[i] = 1;
+  }
+  body = erode(dilate(body, w, h, 3), w, h, 3);   // 닫기: 틈 메우기
+  body = fillHoles(body, w, h);                   // 눈·입 같은 구멍 채우기
+  body = dilate(body, w, h, opt.pad);             // 외곽선까지 포함
+  return fillHoles(body, w, h);
+}
+
+function maskToCanvas(mask, w, h, blurPx) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d"), id = x.createImageData(w, h);
+  for (let i = 0, p = 0; i < mask.length; i++, p += 4) { id.data[p + 3] = mask[i] ? 255 : 0; }
+  x.putImageData(id, 0, 0);
+  if (!blurPx) return c;
+  const c2 = document.createElement("canvas"); c2.width = w; c2.height = h;
+  const x2 = c2.getContext("2d"); x2.filter = `blur(${blurPx}px)`; x2.drawImage(c, 0, 0);
+  return c2;
+}
+
+function opts() {
+  return {
+    mode: document.querySelector("input[name=mode]:checked").value,
+    thr: +$("thr").value, pad: +$("pad").value, near: +$("near").value,
+    feather: +$("feather").value / 100,
+  };
+}
+
+// ───────── 스프라이트 만들기 ─────────
+function rebuildSprite() {
+  if (!state.raw) return;
+  const { w, h, frames, durs } = state.raw, o = opts();
+  const cut = [];
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  const src = document.createElement("canvas"); src.width = w; src.height = h;
+  const sx = src.getContext("2d");
+  for (const img of frames) {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const cx = c.getContext("2d");
+    sx.putImageData(img, 0, 0);
+    if (o.mode === "cutout") {
+      const m = cutoutMask(img, o);
+      for (let i = 0; i < m.length; i++) if (m[i]) {
+        const x = i % w, y = (i / w) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      cx.drawImage(maskToCanvas(m, w, h, 0.8), 0, 0);
+      cx.globalCompositeOperation = "source-in";
+      cx.drawImage(src, 0, 0);
+    } else {
+      // GIF 크기에 맞춘 타원형 그라데이션 마스크
+      cx.save();
+      cx.translate(w / 2, h / 2); cx.scale(1, h / w);
+      const g = cx.createRadialGradient(0, 0, 0, 0, 0, w / 2);
+      g.addColorStop(0, "#000"); g.addColorStop(Math.max(0, 1 - o.feather * 1.6), "#000");
+      g.addColorStop(0.98, "rgba(0,0,0,0)");
+      cx.fillStyle = g; cx.fillRect(-w / 2, -w / 2, w, w);
+      cx.restore();
+      cx.globalCompositeOperation = "source-in";
+      cx.drawImage(src, 0, 0);
+      x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1;
+    }
+    cut.push(c);
+  }
+  if (x1 < x0) { status("캐릭터를 찾지 못했어요. '흰색 기준'을 낮추거나 '테두리만 흐리게'를 써 보세요.", true); return; }
+  x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2);
+  x1 = Math.min(w - 1, x1 + 2); y1 = Math.min(h - 1, y1 + 2);
+  const fw = x1 - x0 + 1, fh = y1 - y0 + 1, n = cut.length;
+  const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+  const sheet = document.createElement("canvas"); sheet.width = fw * cols; sheet.height = fh * rows;
+  const shx = sheet.getContext("2d");
+  const fr = cut.map((c, i) => {
+    shx.drawImage(c, x0, y0, fw, fh, (i % cols) * fw, ((i / cols) | 0) * fh, fw, fh);
+    const one = document.createElement("canvas"); one.width = fw; one.height = fh;
+    one.getContext("2d").drawImage(c, x0, y0, fw, fh, 0, 0, fw, fh);
+    return one;
+  });
+  state.sprite = { fw, fh, n, cols, canvas: sheet, frames: fr, durs: durs.slice() };
+  state.frame = 0;
+  status(o.mode === "cutout" ? "오려내기 완료. 미리보기를 확인해 보세요." : "테두리 흐리기 적용 완료.");
+  refresh();
+}
+
+// ───────── 미리보기 ─────────
+const stage = $("stage"), sctx = stage.getContext("2d");
+function layout() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = stage.getBoundingClientRect();
+  stage.width = Math.round(r.width * dpr); stage.height = Math.round(r.height * dpr);
+}
+function coverRect(iw, ih, vw, vh) {
+  const s = Math.max(vw / iw, vh / ih);
+  return { s, ox: (vw - iw * s) / 2, oy: (vh - ih * s) / 2 };
+}
+function charRect() {
+  const W = stage.width, H = stage.height, bg = state.bgImg, sp = state.sprite;
+  if (!bg || !sp) return null;
+  const { s, ox, oy } = coverRect(bg.naturalWidth, bg.naturalHeight, W, H);
+  const hgt = (+$("size").value / 100) * bg.naturalHeight * s;
+  const wid = hgt * sp.fw / sp.fh;
+  const fx = ox + state.x * bg.naturalWidth * s, fy = oy + state.y * bg.naturalHeight * s;
+  return { x: fx - wid / 2, y: fy - hgt, w: wid, h: hgt, fx, fy };
+}
+function draw() {
+  const W = stage.width, H = stage.height;
+  sctx.clearRect(0, 0, W, H);
+  if (state.bgImg) {
+    const bg = state.bgImg, { s, ox, oy } = coverRect(bg.naturalWidth, bg.naturalHeight, W, H);
+    sctx.drawImage(bg, ox, oy, bg.naturalWidth * s, bg.naturalHeight * s);
+  }
+  const r = charRect();
+  if (r) {
+    if ($("shadow").checked) drawShadow(sctx, r);
+    sctx.save();
+    sctx.imageSmoothingQuality = "high";
+    if ($("flip").checked) { sctx.translate(r.x * 2 + r.w, 0); sctx.scale(-1, 1); }
+    sctx.drawImage(state.sprite.frames[state.frame % state.sprite.n], r.x, r.y, r.w, r.h);
+    sctx.restore();
+  }
+}
+function drawShadow(c, r) {
+  c.save();
+  c.translate(r.fx, r.fy - r.h * 0.03);
+  c.scale(1, 0.22);
+  const rad = r.w * 0.42, g = c.createRadialGradient(0, 0, 0, 0, 0, rad);
+  g.addColorStop(0, "rgba(20,45,10,0.35)"); g.addColorStop(1, "rgba(20,45,10,0)");
+  c.fillStyle = g; c.beginPath(); c.arc(0, 0, rad, 0, Math.PI * 2); c.fill();
+  c.restore();
+}
+function tick() {
+  clearTimeout(state.timer);
+  const sp = state.sprite;
+  if (!sp) return;
+  draw();
+  const d = sp.durs[state.frame % sp.n] * 100 / +$("speed").value;
+  state.timer = setTimeout(() => { state.frame = (state.frame + 1) % sp.n; tick(); }, d);
+}
+function refresh() {
+  $("hint").hidden = !!(state.bgImg || state.sprite);
+  $("save").disabled = !(state.bgImg && state.sprite);
+  layout(); draw(); tick();
+}
+new ResizeObserver(refresh).observe($("stageWrap"));
+
+// 드래그로 위치 옮기기
+let drag = null;
+stage.addEventListener("pointerdown", (e) => {
+  const r = charRect(); if (!r) return;
+  const dpr = devicePixelRatio || 1, b = stage.getBoundingClientRect();
+  const px = (e.clientX - b.left) * dpr, py = (e.clientY - b.top) * dpr;
+  drag = { dx: r.fx - px, dy: r.fy - py };
+  if (!(px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)) drag = { dx: 0, dy: r.h * 0.05 };
+  stage.setPointerCapture(e.pointerId); stage.classList.add("dragging");
+  move(e);
+});
+stage.addEventListener("pointermove", (e) => drag && move(e));
+stage.addEventListener("pointerup", () => { drag = null; stage.classList.remove("dragging"); });
+function move(e) {
+  const bg = state.bgImg; if (!bg) return;
+  const dpr = devicePixelRatio || 1, b = stage.getBoundingClientRect();
+  const px = (e.clientX - b.left) * dpr + drag.dx, py = (e.clientY - b.top) * dpr + drag.dy;
+  const { s, ox, oy } = coverRect(bg.naturalWidth, bg.naturalHeight, stage.width, stage.height);
+  state.x = Math.min(1, Math.max(0, (px - ox) / (bg.naturalWidth * s)));
+  state.y = Math.min(1, Math.max(0, (py - oy) / (bg.naturalHeight * s)));
+  draw();
+}
+
+// ───────── 옵션 ─────────
+function bindOut(id, fmt) { const f = () => $(id + "Out").textContent = fmt(+$(id).value); $(id).addEventListener("input", f); f(); }
+bindOut("thr", v => v); bindOut("pad", v => v + "px"); bindOut("near", v => v + "px");
+bindOut("feather", v => v + "%"); bindOut("size", v => v + "%"); bindOut("speed", v => v + "%");
+let rebuildT = 0;
+["thr", "pad", "near", "feather"].forEach(id => $(id).addEventListener("input", () => {
+  clearTimeout(rebuildT); rebuildT = setTimeout(rebuildSprite, 150);
+}));
+document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", () => {
+  const cut = opts().mode === "cutout";
+  $("cutoutOpts").hidden = !cut; $("featherOpts").hidden = cut;
+  $("modeNote").textContent = cut
+    ? "밝은(흰) 캐릭터를 자동으로 찾아서 배경을 지워요. 잘 안 잘리면 '흰색 기준'을 조절하거나 '테두리만 흐리게'를 써 보세요."
+    : "GIF 전체를 쓰되 가장자리를 부드럽게 지워서 배경 사진에 녹아들게 해요.";
+  rebuildSprite();
+}));
+["size", "shadow", "flip"].forEach(id => $(id).addEventListener("input", draw));
+
+function status(msg, err) { $("status").textContent = msg; $("status").classList.toggle("err", !!err); }
+
+// ───────── 배경화면 파일 저장 ─────────
+$("save").addEventListener("click", () => {
+  const sp = state.sprite, bg = state.bgImg;
+  const cfg = {
+    x: +state.x.toFixed(4), y: +state.y.toFixed(4), size: +$("size").value / 100,
+    fw: sp.fw, fh: sp.fh, n: sp.n, cols: sp.cols,
+    durs: sp.durs.map(d => Math.round(d * 100 / +$("speed").value)),
+    shadow: $("shadow").checked, flip: $("flip").checked,
+  };
+  let sheetURL = sp.canvas.toDataURL("image/webp", 0.95);
+  if (!sheetURL.startsWith("data:image/webp")) sheetURL = sp.canvas.toDataURL("image/png");
+  const html = buildWallpaper(cfg, state.bgURL, sheetURL);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  a.download = "wallpaper.html";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  status(`저장했어요 (${(html.length / 1048576).toFixed(1)}MB). Lively에 추가해 보세요.`);
+});
+
+function buildWallpaper(cfg, bgURL, sheetURL) {
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>Live Wallpaper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}
+#bg{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+canvas{position:fixed;inset:0;width:100%;height:100%}</style></head>
+<body><img id="bg" alt="" src="${bgURL}"><canvas id="c"></canvas>
+<script>
+const CFG=${JSON.stringify(cfg)};
+const bg=document.getElementById("bg"),cv=document.getElementById("c"),cx=cv.getContext("2d");
+const sheet=new Image();let f=0,t=0,ready=0;
+function rect(){const W=cv.width,H=cv.height,iw=bg.naturalWidth,ih=bg.naturalHeight;
+ const s=Math.max(W/iw,H/ih),ox=(W-iw*s)/2,oy=(H-ih*s)/2;
+ const h=CFG.size*ih*s,w=h*CFG.fw/CFG.fh,fx=ox+CFG.x*iw*s,fy=oy+CFG.y*ih*s;
+ return{x:fx-w/2,y:fy-h,w,h,fx,fy};}
+function resize(){const d=devicePixelRatio||1;cv.width=Math.round(innerWidth*d);cv.height=Math.round(innerHeight*d);draw();}
+function draw(){if(ready<2)return;const r=rect();cx.clearRect(0,0,cv.width,cv.height);
+ if(CFG.shadow){cx.save();cx.translate(r.fx,r.fy-r.h*0.03);cx.scale(1,0.22);const R=r.w*0.42,g=cx.createRadialGradient(0,0,0,0,0,R);
+  g.addColorStop(0,"rgba(20,45,10,0.35)");g.addColorStop(1,"rgba(20,45,10,0)");cx.fillStyle=g;cx.beginPath();cx.arc(0,0,R,0,7);cx.fill();cx.restore();}
+ cx.save();cx.imageSmoothingQuality="high";if(CFG.flip){cx.translate(r.x*2+r.w,0);cx.scale(-1,1);}
+ cx.drawImage(sheet,(f%CFG.cols)*CFG.fw,Math.floor(f/CFG.cols)*CFG.fh,CFG.fw,CFG.fh,r.x,r.y,r.w,r.h);cx.restore();}
+function loop(){clearTimeout(t);if(document.hidden)return;draw();t=setTimeout(()=>{f=(f+1)%CFG.n;loop();},CFG.durs[f]);}
+function go(){if(++ready===2){resize();loop();}}
+bg.complete&&bg.naturalWidth?go():bg.onload=go;sheet.onload=go;sheet.src="${sheetURL}";
+addEventListener("resize",resize);document.addEventListener("visibilitychange",loop);
+<\/script></body></html>`;
+}
+</script>
+</body>
+</html>
